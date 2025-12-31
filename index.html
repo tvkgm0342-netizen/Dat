@@ -1,0 +1,165 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Image to PDF (≤1.2MB)</title>
+
+<style>
+body { font-family: Arial; padding: 10px; }
+input, button, select {
+  width: 100%;
+  padding: 10px;
+  font-size: 16px;
+  margin-top: 6px;
+}
+.item {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  margin-top: 10px;
+}
+.item img {
+  width: 40%;
+  border: 1px solid #ccc;
+}
+.item select { width: 60%; }
+button { font-weight: bold; margin-top: 20px; }
+</style>
+</head>
+
+<body>
+
+<h3>Select Month</h3>
+<input type="month" id="monthPicker">
+
+<h3>Select Images</h3>
+<input type="file" id="imageInput" multiple accept="image/*">
+
+<h3>Preview</h3>
+<div id="preview"></div>
+
+<button onclick="makePDFs()">Make PDF</button>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/jspdf/2.5.1/jspdf.umd.min.js"></script>
+
+<script>
+const preview = document.getElementById('preview');
+const input = document.getElementById('imageInput');
+const MAX_SIZE = 1.2 * 1024 * 1024; // 1.2MB
+
+input.onchange = () => {
+  preview.innerHTML = '';
+  [...input.files].forEach((file, i) => {
+    const r = new FileReader();
+    r.onload = e => {
+      const row = document.createElement('div');
+      row.className = 'item';
+
+      const img = document.createElement('img');
+      img.src = e.target.result;
+
+      const sel = document.createElement('select');
+      sel.dataset.i = i;
+      for (let d = 1; d <= 31; d++) {
+        const o = document.createElement('option');
+        o.value = String(d).padStart(2, '0');
+        o.textContent = d;
+        sel.appendChild(o);
+      }
+
+      row.append(img, sel);
+      preview.appendChild(row);
+    };
+    r.readAsDataURL(file);
+  });
+};
+
+function makePDFs() {
+  if (!window.jspdf) return alert('jsPDF not loaded');
+  if (!monthPicker.value) return alert('Select month first');
+
+  const used = {};
+  document.querySelectorAll('select').forEach(sel => {
+    const i = sel.dataset.i;
+    const day = sel.value;
+    const base = `${monthPicker.value}-${day}`;
+    used[base] = (used[base] || 0) + 1;
+    const name = used[base] > 1 ? `${base}_${used[base]}` : base;
+
+    const fr = new FileReader();
+    fr.onload = e => processImage(e.target.result, name);
+    fr.readAsDataURL(input.files[i]);
+  });
+}
+
+// ---------- Image → PDF with size control ----------
+function processImage(src, name) {
+  const img = new Image();
+  img.onload = () => {
+    const baseCanvas = document.createElement('canvas');
+    baseCanvas.width = img.width;
+    baseCanvas.height = img.height;
+    baseCanvas.getContext('2d').drawImage(img, 0, 0);
+
+    const trimmed = trimCanvas(baseCanvas);
+    compressAndSave(trimmed, name, 0.9);
+  };
+  img.src = src;
+}
+
+function compressAndSave(canvas, name, quality) {
+  const { jsPDF } = window.jspdf;
+
+  const pageW = 360, pageH = 640;
+  const scale = Math.min(pageW / canvas.width, pageH / canvas.height);
+  const w = canvas.width * scale;
+  const h = canvas.height * scale;
+  const x = (pageW - w) / 2;
+  const y = (pageH - h) / 2;
+
+  const pdf = new jsPDF({
+    orientation: 'portrait',
+    unit: 'px',
+    format: [pageW, pageH]
+  });
+
+  const imgData = canvas.toDataURL('image/jpeg', quality);
+  pdf.addImage(imgData, 'JPEG', x, y, w, h);
+
+  const blob = pdf.output('blob');
+
+  if (blob.size <= MAX_SIZE || quality <= 0.4) {
+    pdf.save(name + '.pdf');
+  } else {
+    compressAndSave(canvas, name, quality - 0.1);
+  }
+}
+
+// ---------- Background trim ----------
+function trimCanvas(c) {
+  const ctx = c.getContext('2d');
+  const d = ctx.getImageData(0, 0, c.width, c.height).data;
+
+  let t=null,b=null,l=null,r=null;
+  for (let y=0;y<c.height;y++) {
+    for (let x=0;x<c.width;x++) {
+      const i=(y*c.width+x)*4;
+      const R=d[i],G=d[i+1],B=d[i+2];
+      if (!(R>240&&G>240&&B>240)) {
+        if(t===null)t=y; b=y;
+        if(l===null||x<l)l=x;
+        if(r===null||x>r)r=x;
+      }
+    }
+  }
+
+  const nc=document.createElement('canvas');
+  nc.width=r-l+1; nc.height=b-t+1;
+  nc.getContext('2d').drawImage(c,l,t,nc.width,nc.height,0,0,nc.width,nc.height);
+  return nc;
+}
+</script>
+
+</body>
+</html>
